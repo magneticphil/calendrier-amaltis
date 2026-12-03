@@ -380,6 +380,8 @@ async function viderFile() {
         const r = await appelServeur(it.fn, [auth].concat(ARGS_ENVOI[it.fn](it.a, it.id)));
         fileEcrire(fileLire().filter(x => x.id !== it.id)); q = fileLire();
         dataRevision++; envoiDelai = 3000; apply(r);
+        // Avis du serveur (ex. récolte cochée : registre de culture aligné, ou avertissement à corriger à la main)
+        if (r && r.avis && r.avis.texte) actionFeedback(r.avis.texte, r.avis.alerte ? 0 : 8000);
       } catch (e) {
         const msg = errMsg(e);
         if (!REFUS_DEFINITIF.test(msg)) { envoiDelai = Math.min(envoiDelai * 2, 120000); break; }
