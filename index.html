@@ -306,6 +306,7 @@ function jourDuReport(today) { let d = today; while (wd(d) > 4) d = addD(d, 1); 
 function appliquerAction(taches, it) {
   const T = S.d.today, moi = S.d.moi, a = it.a;
   if (it.fn === 'publierMessage' || it.fn === 'actionMessage') return appliquerMessage(it);
+  if (it.fn === 'enregistrerPesee' || it.fn === 'annulerPesee') return appliquerPesee(it);
   const find = id => taches.find(x => x.id === id);
   if (it.fn === 'changerStatut') {
     const c = find(a.id); if (!c || c.statut === a.statut || c.statut === 'annulée') return;
@@ -353,6 +354,8 @@ const ARGS_ENVOI = {
   publierMessage: (a, req) => [a, req],
   actionMessage: (a, req) => [a.ids, a.action, req],
   retablirTache: (a, req) => [a.id, true, req],
+  enregistrerPesee: (a, req) => [a, req],
+  annulerPesee: (a, req) => [a.id, a.motif, req],
   enregistrerTache: (a, req) => [a, true, req],
 };
 /** Enregistre une action : affichée tout de suite, envoyée en arrière-plan. */
@@ -365,7 +368,7 @@ function enfiler(fn, a) {
   return it;
 }
 // Refus de contenu : définitifs. Tout le reste (réseau, lenteur ou panne de Google, verrou, code) est réessayé plus tard.
-const REFUS_DEFINITIF = /Type de tâche inconnu|Tâche introuvable|annulée et ne peut plus|annulée entre-temps|Choisissez au moins une salle|Statut invalide|motif est requis|Réservé à l|Élément introuvable|Salle inconnue|date invalide|Aucun foliaire|Action inconnue|Foliaire : produit|Message vide/i;
+const REFUS_DEFINITIF = /Type de tâche inconnu|Tâche introuvable|annulée et ne peut plus|annulée entre-temps|Choisissez au moins une salle|Statut invalide|motif est requis|Réservé à l|Élément introuvable|Salle inconnue|date invalide|Aucun foliaire|Action inconnue|Foliaire : produit|Message vide|Pesée/i;
 let envoiEnCours = false, envoiMinuterie = null, envoiDelai = 3000;
 function planifierEnvoi(ms) { clearTimeout(envoiMinuterie); envoiMinuterie = setTimeout(viderFile, ms); }
 async function viderFile() {
@@ -398,6 +401,7 @@ async function viderFile() {
   }
 }
 function libelleAction(it) {
+  if (it.fn === 'enregistrerPesee' || it.fn === 'annulerPesee') return it.fn === 'annulerPesee' ? 'annulation de pesée' : 'pesée';
   if (it.fn === 'publierMessage') return 'message — ' + String(it.a.texte || '').slice(0, 40);
   if (it.fn === 'actionMessage') return 'babillard — ' + it.a.action;
   const a = it.a, t = S.d && S.d.taches.find(x => x.id === a.id), nom = t ? (t.titre || t.type) + ' · ' + t.salle : (a.titre || a.type || 'tâche');
@@ -794,9 +798,9 @@ function card(t, withDate) {
     (t.serie ? '<span>↻ série</span>' : '') + (t.auto ? '<span>⚙ auto</span>' : '') +
     (t.visible ? '<span class="vis">🔒 ' + esc(t.visible) + '</span>' : '') + '</div>' +
     (t.details && (!t.auto || t.type === 'Climat') ? '<div class="det">' + esc(t.details) + '</div>' : '') +
-    '<div class="meta">' + esc((t.auto && t.details && t.type !== 'Climat' ? t.details + ' · ' : '') + meta) + '</div>' +
+    '<div class="meta">' + esc((t.auto && t.details && t.type !== 'Climat' ? t.details + ' · ' : '') + meta) + '</div>' + lignePesee(t) +
     (t.statut === 'annulée' ? '<div class="acts">' + (S.d.admin ? '<button class="btn" data-a="restore" data-id="' + t.id + '">↺ Rétablir</button>' : '') + '</div></div></div>' :
-    '<div class="acts">' +
+    '<div class="acts">' + boutonPesee(t) +
       (t.statut === 'fait' ? '<button class="btn" data-a="undo" data-id="' + t.id + '">Remettre à faire</button>'
                            : '<button class="btn ok" data-a="fait" data-id="' + t.id + '">' + (trimEnCours ? '✓ Trim terminé' : deleafEnCours ? '✓ Deleaf terminé' : t.regle === 'TRIM' ? '▶ Commencer maintenant' : '✓ Fait') + '</button>') +
       '<button class="btn" data-a="edit" data-id="' + t.id + '">Modifier</button>' +
@@ -809,12 +813,84 @@ function bindCards(root) {
     if (b.dataset.a === 'edit') return formTache(t);
     if (b.dataset.a === 'cancel') return formAnnulTache(t);
     if (b.dataset.a === 'restore') { enfiler('retablirTache', { id: t.id }); toast('Tâche rétablie'); return; }
+    if (b.dataset.a === 'pesee') return formPesee(t);
     // Affichage immédiat (même règle que le serveur), envoi en arrière-plan
     const fait = b.dataset.a === 'fait';
     if (fait && t.type === 'Foliaire') return formFoliaire(t);  // quantités demandées, inscrites ensuite au registre GACP
+    // Emballage (salles 3 à 7) : cochée faite tout de suite, puis fiche Pesée (fermée sans saisie → « pesée manquante »)
+    if (fait && estEmballage(t)) { enfiler('changerStatut', { id: t.id, statut: 'fait' }); toast('Marquée comme faite'); return formPesee(t, true); }
     enfiler('changerStatut', { id: t.id, statut: fait ? 'fait' : 'à faire' });
     toast(fait ? 'Marquée comme faite' : 'Remise à faire');
   });
+}
+
+/* ---------- Pesée à l'emballage ---------- */
+const estEmballage = t => !!t && t.type === 'Post-prod' && /^emballage\b/i.test(String(t.titre || '').trim()) && /^Salle [3-7]$/.test(t.salle || '');
+const numRound = x => { const m = /round\s*#?\s*(\d+)/i.exec(String(x || '')); return m ? m[1] : ''; };
+function peseeDe(t) {
+  const ps = (S.d && S.d.pesees) || [], n = numRound(t.titre);
+  return ps.find(p => p.tache === t.id) || (n ? ps.find(p => p.salle === t.salle && String(p.round) === n) : null) || null;
+}
+const fmtG = g => g === '' || g == null ? '' : Number(g).toLocaleString('fr-CA') + ' g';
+function lignePesee(t) {
+  if (!estEmballage(t) || t.statut !== 'fait') return '';
+  const p = peseeDe(t);
+  if (!p) return '<div class="meta late">⚖ Pesée manquante</div>';
+  return '<div class="meta">⚖ Pesée : fleurs ' + esc(fmtG(p.fleurs)) + (p.petites !== '' && p.petites != null ? ' · petites ' + esc(fmtG(p.petites)) : '') +
+    (p.brun !== '' && p.brun != null ? ' · brun ' + esc(fmtG(p.brun)) : '') + ' · pesé par ' + esc(p.pesePar || '?') + '</div>';
+}
+function boutonPesee(t) {
+  if (!estEmballage(t) || t.statut !== 'fait') return '';
+  return '<button class="btn ok" data-a="pesee" data-id="' + t.id + '">⚖ ' + (peseeDe(t) ? 'Modifier la pesée' : 'Saisir la pesée') + '</button>';
+}
+function appliquerPesee(it) {
+  const a = it.a; S.d.pesees = S.d.pesees || [];
+  if (it.fn === 'annulerPesee') { S.d.pesees = S.d.pesees.filter(p => p.id !== a.id); return; }
+  const t = S.d.taches.find(x => x.id === a.tache); if (!t) return;
+  const ex = peseeDe(t);
+  const o = { id: ex ? ex.id : 'local-' + it.id, salle: t.salle, round: ex ? ex.round : numRound(t.titre), date: t.date, fleurs: a.fleurs,
+    petites: a.petites, brun: a.brun, pesePar: (a.pesePar || []).join(', '), tache: t.id };
+  if (ex) Object.assign(ex, o); else S.d.pesees.push(o);
+}
+function formPesee(t, apresFait) {
+  const p = peseeDe(t), moi = S.d.moi, n = numRound(t.titre);
+  const choisis = p ? String(p.pesePar || '').split(',').map(x => x.trim()).filter(Boolean) : [moi];
+  const noms = (S.d.employes || []).slice(); if (noms.indexOf(moi) < 0) noms.unshift(moi);
+  const champ = (id, lab, v, oblig) => '<label>' + lab + (oblig ? '' : ' <small>(facultatif)</small>') + '</label><input type="text" id="' + id +
+    '" inputmode="numeric" pattern="[0-9]*" autocomplete="off" value="' + esc(v === '' || v == null ? '' : String(v)) + '">';
+  ouvertId = t.id;
+  open('<h3>Pesée<button class="icon-btn" id="x">✕</button></h3>' +
+    '<div>' + esc(t.salle) + (n ? ' — round ' + esc(n) : '') + ' · emballage du ' + esc(shortDate(t.date)) + '</div>' +
+    (apresFait ? '<div class="meta">Emballage marqué fait. Inscrivez les poids maintenant, ou plus tard avec « Saisir la pesée ».</div>' : '') +
+    champ('p-fleurs', 'Fleurs, poids sec (g)', p ? p.fleurs : '', true) +
+    champ('p-petites', 'Petites (g)', p ? p.petites : '') +
+    champ('p-brun', 'Brun non utilisable (g)', p ? p.brun : '') +
+    '<label>Pesé par</label><div>' + noms.map(nm => '<label class="check"><input type="checkbox" name="p-par" value="' + esc(nm) + '"' +
+      (choisis.indexOf(nm) >= 0 ? ' checked' : '') + '> ' + esc(nm) + '</label>').join('') + '</div>' +
+    (p ? '<label>Motif de la modification</label><input type="text" id="p-motif" maxlength="300" placeholder="Ex. erreur de saisie, pesée refaite">' : '') +
+    '<div class="err" id="p-err"></div>' +
+    '<div class="foot">' + (p ? '<button class="btn dan" id="p-annul">Annuler la pesée</button>' : '') +
+    '<button class="btn" id="p-no">' + (apresFait ? 'Plus tard' : 'Fermer') + '</button><button class="btn pri" id="p-ok">Enregistrer</button></div>');
+  $('x').onclick = $('p-no').onclick = close;
+  const lire = id => String($(id).value || '').replace(/\s/g, '');
+  $('p-ok').onclick = () => {
+    const f = lire('p-fleurs'), pe = lire('p-petites'), br = lire('p-brun');
+    if (!/^\d+$/.test(f) || parseInt(f, 10) < 1) return $('p-err').textContent = 'Fleurs : poids sec en grammes, nombre entier plus grand que 0.';
+    if (pe && !/^\d+$/.test(pe)) return $('p-err').textContent = 'Petites : grammes, nombre entier.';
+    if (br && !/^\d+$/.test(br)) return $('p-err').textContent = 'Brun : grammes, nombre entier.';
+    const par = [...document.querySelectorAll('input[name=p-par]:checked')].map(i => i.value);
+    if (!par.length) return $('p-err').textContent = 'Indiquez qui a pesé.';
+    const motif = p ? String($('p-motif').value || '').trim() : '';
+    if (p && !motif) return $('p-err').textContent = 'Indiquez le motif de la modification.';
+    enfiler('enregistrerPesee', { tache: t.id, fleurs: parseInt(f, 10), petites: pe === '' ? '' : parseInt(pe, 10), brun: br === '' ? '' : parseInt(br, 10), pesePar: par, motif });
+    close(); toast('Pesée enregistrée');
+  };
+  if (p) $('p-annul').onclick = () => {
+    const motif = String($('p-motif').value || '').trim();
+    if (!motif) return $('p-err').textContent = 'Indiquez le motif de l’annulation dans « Motif ».';
+    if (String(p.id).startsWith('local-')) return $('p-err').textContent = 'Pesée pas encore transmise : réessayez dans un instant.';
+    enfiler('annulerPesee', { id: p.id, motif }); close(); toast('Pesée annulée');
+  };
 }
 
 /* ---------- Panneau ---------- */
