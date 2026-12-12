@@ -314,12 +314,17 @@ function appliquerAction(taches, it) {
     if (a.serie && a.statut === 'annulée' && c.serie) lot = lot.concat(taches.filter(o => o.serie === c.serie && o.salle === c.salle && o.id !== c.id && o.date > c.date && o.statut === 'à faire'));
     lot.forEach(o => {
       if (a.statut === 'fait' && o.date > T) { o.prevue = o.date; o.date = T; }
-      if (a.statut === 'à faire') {
+      if (a.statut === 'à faire' && o.type === 'Récolte') { if (o.prevue) { o.date = o.prevue; o.prevue = ''; } }  // récolte : jamais reportée
+      else if (a.statut === 'à faire') {
         if (o.prevue && o.prevue >= T) { o.date = o.prevue; o.prevue = ''; }
         else if (o.date < T) { if (!o.prevue) o.prevue = o.date; o.date = jourDuReport(T); }
       }
       o.statut = a.statut;
       if (a.statut === 'fait') { o.faitPar = moi; o.faitLe = it.at; if (o === c && a.appli) o.appli = JSON.stringify(a.appli); }
+      if (o === c && o.type === 'Récolte' && a.statut !== 'annulée') {
+        const sans = String(o.details || '').replace(/\s*·?\s*séchoir\s*\d+\s*$/i, '').trim();
+        o.details = a.statut === 'fait' && a.sechoir ? (sans ? sans + ' · ' : '') + 'séchoir ' + a.sechoir : sans;
+      }
       if (a.statut === 'à faire') { o.faitPar = ''; o.faitLe = ''; o.appli = ''; }
       if (a.statut === 'annulée') o.motif = a.motif;
       o.modifPar = moi; o.modifLe = it.at;
@@ -350,7 +355,7 @@ function appliquerAction(taches, it) {
 /** Les actions encore en file, par-dessus les données reçues du serveur. */
 function superposerFile() { if (!S.d || !S.d.taches) return; fileLire().forEach(it => { try { appliquerAction(S.d.taches, it); } catch (e) {} }); }
 const ARGS_ENVOI = {
-  changerStatut: (a, req) => [a.id, a.statut, a.motif || '', !!a.serie, true, req, a.appli || null],
+  changerStatut: (a, req) => [a.id, a.statut, a.motif || '', !!a.serie, true, req, a.appli || null, a.sechoir || null],
   publierMessage: (a, req) => [a, req],
   actionMessage: (a, req) => [a.ids, a.action, req],
   retablirTache: (a, req) => [a.id, true, req],
@@ -817,11 +822,35 @@ function bindCards(root) {
     // Affichage immédiat (même règle que le serveur), envoi en arrière-plan
     const fait = b.dataset.a === 'fait';
     if (fait && t.type === 'Foliaire') return formFoliaire(t);  // quantités demandées, inscrites ensuite au registre GACP
+    if (fait && t.type === 'Récolte' && /^Salle [3-7]$/.test(t.salle || '')) return formSechoir(t);  // séchoir obligatoire (registre de séchage)
     // Emballage (salles 3 à 7) : cochée faite tout de suite, puis fiche Pesée (fermée sans saisie → « pesée manquante »)
     if (fait && estEmballage(t)) { enfiler('changerStatut', { id: t.id, statut: 'fait' }); toast('Marquée comme faite'); return formPesee(t, true); }
     enfiler('changerStatut', { id: t.id, statut: fait ? 'fait' : 'à faire' });
     toast(fait ? 'Marquée comme faite' : 'Remise à faire');
   });
+}
+
+/* ---------- Récolte : choix du séchoir (registre de séchage, GACP) ---------- */
+function formSechoir(t) {
+  ouvertId = t.id;
+  open('<h3>Récolte faite<button class="icon-btn" id="x">✕</button></h3>' +
+    '<div>' + esc(t.salle) + ' — ' + esc(t.titre || t.type) + '</div>' +
+    '<label>Séchoir</label><div class="foot" style="justify-content:flex-start">' +
+    '<button class="btn" data-s="1">Séchoir 1</button><button class="btn" data-s="2">Séchoir 2</button></div>' +
+    '<div class="err" id="s-err"></div>' +
+    '<div class="foot"><button class="btn" id="s-no">Annuler</button><button class="btn pri" id="s-ok">✓ Confirmer</button></div>');
+  let choix = 0;
+  $('x').onclick = $('s-no').onclick = close;
+  $('panel').querySelectorAll('[data-s]').forEach(b => b.onclick = () => {
+    choix = Number(b.dataset.s);
+    $('panel').querySelectorAll('[data-s]').forEach(x => x.classList.toggle('pri', x === b));
+    $('s-err').textContent = '';
+  });
+  $('s-ok').onclick = () => {
+    if (!choix) return $('s-err').textContent = 'Choisissez le séchoir (1 ou 2).';
+    enfiler('changerStatut', { id: t.id, statut: 'fait', sechoir: choix });
+    close(); toast('Récolte faite · séchoir ' + choix);
+  };
 }
 
 /* ---------- Pesée à l'emballage ---------- */
