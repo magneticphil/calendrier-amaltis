@@ -195,6 +195,7 @@
     <div id="action-feedback" role="status" aria-live="polite" class="meta" style="padding:0 16px 8px" hidden></div>
     <div id="file-attente" role="status" class="meta late" style="padding:0 16px 8px" hidden></div>
     <div id="fraicheur" role="status" class="meta late" style="padding:0 16px 8px" hidden></div>
+    <div id="rappel-dep" role="status" class="meta late" style="padding:0 16px 8px" hidden></div>
   </header>
   <main>
     <section id="v-cal"></section>
@@ -356,7 +357,7 @@ function appliquerAction(taches, it) {
 /** Les actions encore en file, par-dessus les données reçues du serveur. */
 function superposerFile() { if (!S.d || !S.d.taches) return; fileLire().forEach(it => { try { appliquerAction(S.d.taches, it); } catch (e) {} }); }
 const ARGS_ENVOI = {
-  changerStatut: (a, req) => [a.id, a.statut, a.motif || '', !!a.serie, true, req, a.appli || null, a.sechoir || null],
+  changerStatut: (a, req) => [a.id, a.statut, a.motif || '', !!a.serie, true, req, a.appli || null, a.sechoir || null, a.outils || null],
   publierMessage: (a, req) => [a, req],
   actionMessage: (a, req) => [a.ids, a.action, req],
   retablirTache: (a, req) => [a.id, true, req],
@@ -377,7 +378,7 @@ function enfiler(fn, a) {
   return it;
 }
 // Refus de contenu : définitifs. Tout le reste (réseau, lenteur ou panne de Google, verrou, code) est réessayé plus tard.
-const REFUS_DEFINITIF = /Type de tâche inconnu|Tâche introuvable|annulée et ne peut plus|annulée entre-temps|Choisissez au moins une salle|Statut invalide|motif est requis|Réservé à l|Élément introuvable|Salle inconnue|date invalide|Aucun foliaire|Action inconnue|Foliaire : produit|Message vide|Pesée|Lutte intégrée :|Formation :|Étalonnage :/i;
+const REFUS_DEFINITIF = /Type de tâche inconnu|Tâche introuvable|annulée et ne peut plus|annulée entre-temps|Choisissez au moins une salle|Statut invalide|motif est requis|Réservé à l|Élément introuvable|Salle inconnue|date invalide|Aucun foliaire|Action inconnue|Foliaire : produit|Message vide|Pesée|Lutte intégrée :|Formation :|Étalonnage :|Dépistage :|Récolte :/i;
 let envoiEnCours = false, envoiMinuterie = null, envoiDelai = 3000;
 function planifierEnvoi(ms) { clearTimeout(envoiMinuterie); envoiMinuterie = setTimeout(viderFile, ms); }
 async function viderFile() {
@@ -658,6 +659,7 @@ document.querySelectorAll('.tabs button[data-v]').forEach(b => b.onclick = () =>
 $('fab').onclick = () => S.vue === 'msg' ? formMessage() : S.vue === 'cycles' ? formCycle(null, S.salle !== 'Toutes' ? S.salle : null) : formTache(null, S.vue === 'cal' ? S.jour : S.d.today);
 
 function render() {
+  majRappelDep();
   $('filtre').innerHTML = ['Toutes'].concat(S.d.salles).map(s =>
     '<button class="chip' + (s === S.salle ? ' on' : '') + '" data-s="' + esc(s) + '">' + esc(s) + '</button>').join('');
   $('filtre').querySelectorAll('.chip').forEach(c => c.onclick = () => { S.salle = c.dataset.s; store('cal_salle', S.salle); render(); });
@@ -724,7 +726,7 @@ function renderCal() {
   h += '<button class="btn" id="addday" style="margin-top:4px">+ Ajouter une tâche ce jour</button>';
   h += '<div class="rapides">' +
     ((S.d.types || []).includes('Nettoyage') ? '<button class="btn btn-menage" id="menage-jour" aria-label="Inscrire un ménage fait" title="Ménage fait">🧽</button>' : '') +
-    ((S.d.types || []).includes('Lutte intégrée') ? '<button class="btn btn-depistage" id="depistage-jour" aria-label="Inscrire un dépistage d’insectes" title="Dépistage insectes">' + ICONE_THRIPS + '</button>' : '') +
+    ((S.d.types || []).includes('Lutte intégrée') && peutDepister() ? '<button class="btn btn-depistage" id="depistage-jour" aria-label="Inscrire un dépistage d’insectes" title="Dépistage insectes">' + ICONE_THRIPS + '</button>' : '') +
     '<button class="btn btn-menage" id="formation-jour" aria-label="Inscrire une formation" title="Formation">🎓</button>' +
     '<button class="btn btn-menage" id="etalonnage-jour" aria-label="Inscrire un étalonnage" title="Étalonnage">🧪</button>' +
     '</div>';
@@ -833,6 +835,8 @@ function bindCards(root) {
     // Affichage immédiat (même règle que le serveur), envoi en arrière-plan
     const fait = b.dataset.a === 'fait';
     if (fait && t.type === 'Foliaire') return formFoliaire(t);  // quantités demandées, inscrites ensuite au registre GACP
+    if (fait && t.type === 'Lutte intégrée' && /^d[ée]pistage/i.test(t.titre || '') && !peutDepister())
+      return toast('Dépistage réservé à : ' + ((S.d.depistage && S.d.depistage.autorises) || []).join(', '));
     if (fait && t.type === 'Lutte intégrée' && !/^dépistage/i.test(t.titre || '') && !/commande/i.test(t.titre || '')) return formLutte(t);  // lâcher d'auxiliaires
     if (fait && t.type === 'Récolte' && /^Salle [3-7]$/.test(t.salle || '')) return formSechoir(t);  // séchoir obligatoire (registre de séchage)
     // Emballage (salles 3 à 7) : cochée faite tout de suite, puis fiche Pesée (fermée sans saisie → « pesée manquante »)
@@ -961,10 +965,17 @@ function formSechoir(t) {
     '<div>' + esc(t.salle) + ' — ' + esc(t.titre || t.type) + '</div>' +
     '<label>Séchoir</label><div class="foot" style="justify-content:flex-start">' +
     '<button class="btn" data-s="1">Séchoir 1</button><button class="btn" data-s="2">Séchoir 2</button></div>' +
+    '<label>Outils de coupe et contenants propres</label><div class="foot" style="justify-content:flex-start">' +
+    '<button class="btn" data-o="oui">Oui</button><button class="btn" data-o="non">Non</button></div>' +
     '<div class="err" id="s-err"></div>' +
     '<div class="foot"><button class="btn" id="s-no">Annuler</button><button class="btn pri" id="s-ok">✓ Confirmer</button></div>');
-  let choix = 0;
+  let choix = 0, outils = '';
   $('x').onclick = $('s-no').onclick = close;
+  $('panel').querySelectorAll('[data-o]').forEach(b => b.onclick = () => {
+    outils = b.dataset.o;
+    $('panel').querySelectorAll('[data-o]').forEach(x => x.classList.toggle('pri', x === b));
+    $('s-err').textContent = '';
+  });
   $('panel').querySelectorAll('[data-s]').forEach(b => b.onclick = () => {
     choix = Number(b.dataset.s);
     $('panel').querySelectorAll('[data-s]').forEach(x => x.classList.toggle('pri', x === b));
@@ -972,8 +983,9 @@ function formSechoir(t) {
   });
   $('s-ok').onclick = () => {
     if (!choix) return $('s-err').textContent = 'Choisissez le séchoir (1 ou 2).';
-    enfiler('changerStatut', { id: t.id, statut: 'fait', sechoir: choix });
-    close(); toast('Récolte faite · séchoir ' + choix);
+    if (!outils) return $('s-err').textContent = 'Indiquez si les outils de coupe et les contenants sont propres.';
+    enfiler('changerStatut', { id: t.id, statut: 'fait', sechoir: choix, outils });
+    close(); toast('Récolte faite · séchoir ' + choix + ' · outils et contenants propres : ' + outils);
   };
 }
 
@@ -1118,13 +1130,23 @@ function formTache(t, date) {
    rien n'est planifié ni reporté. Chaque passage (ex. plancher lavé plusieurs fois par semaine) = une ligne,
    reprise dans le registre des opérations de la salle (qui, quand, produit). */
 const MENAGE_PRODUIT = 'BioEase';
+const SECHOIRS = ['Séchoir 1', 'Séchoir 2'];
+const peutDepister = () => !(S.d && S.d.depistage) || S.d.depistage.autorise !== false;
+/** Rappel de dépistage (non bloquant) : calculé par le serveur ; masqué dès qu'un dépistage plus récent est inscrit dans l'app. */
+function majRappelDep() {
+  const el = $('rappel-dep'); if (!el || !S.d) return;
+  const faits = (S.d.taches || []).filter(t => t.statut === 'fait' && t.type === 'Lutte intégrée' && /^d[ée]pistage/i.test(t.titre || ''));
+  const r = ((S.d.depistage && S.d.depistage.rappels) || []).filter(x => !faits.some(t => t.salle === x.salle && String(t.date) > (x.dernier || '')));
+  el.hidden = !r.length;
+  el.innerHTML = r.map(x => esc('Dépistage à faire — ' + x.salle + ' (dernier : ' + (x.dernier || 'aucun') + ')')).join('<br>');
+}
 function formMenage(jour) {
   const date = jour && jour < S.d.today ? jour : S.d.today;  // jour passé : ménage oublié inscrit à sa date ; jamais dans le futur
   const sal = S.salle !== 'Toutes' ? S.salle : null;
   const produit = load('cal_menage_produit') || MENAGE_PRODUIT;
   open('<h3>Ménage fait<button class="icon-btn" id="x">✕</button></h3>' +
     '<div class="meta">Cochez les salles lavées. Le ménage est inscrit comme fait ' + (date === S.d.today ? 'aujourd\'hui' : 'le ' + shortDate(date)) + ', à votre nom.</div>' +
-    '<label>Salle(s)</label><div class="pills">' + S.d.salles.map(s =>
+    '<label>Salle(s)</label><div class="pills">' + S.d.salles.concat(SECHOIRS).map(s =>
       '<label><input type="checkbox" name="ms" value="' + esc(s) + '"' + (s === sal ? ' checked' : '') + '><span>' + esc(s) + '</span></label>').join('') + '</div>' +
     '<label>Travail</label><input type="text" id="m-titre" maxlength="120" value="Lavage du plancher">' +
     '<label>Produit</label><input type="text" id="m-prod" maxlength="120" value="' + esc(produit) + '">' +
@@ -1139,9 +1161,12 @@ function formMenage(jour) {
     const titre = ($('m-titre').value.trim() || 'Ménage') + (prod ? ' — ' + prod : '');
     store('cal_menage_produit', prod || MENAGE_PRODUIT);
     close();
-    // Un seul envoi : les tâches sont créées déjà faites pour toutes les salles cochées
-    enfiler('enregistrerTache', { salles, date, type: 'Nettoyage', titre, details: [prod ? 'Produit : ' + prod : '', rem].filter(Boolean).join(' · '), visible: [], fait: true });
-    toast('Ménage inscrit — ' + salles.length + ' salle' + (salles.length > 1 ? 's' : ''));
+    // Un envoi par groupe : tâches créées déjà faites ; séchoirs : Salle = « Séchoir 1 » ou « Séchoir 2 », titre « Nettoyage du séchoir — produit »
+    const details = [prod ? 'Produit : ' + prod : '', rem].filter(Boolean).join(' · ');
+    const sech = salles.filter(s => SECHOIRS.includes(s)), sals = salles.filter(s => !SECHOIRS.includes(s));
+    if (sals.length) enfiler('enregistrerTache', { salles: sals, date, type: 'Nettoyage', titre, details, visible: [], fait: true });
+    if (sech.length) enfiler('enregistrerTache', { salles: sech, date, type: 'Nettoyage', titre: 'Nettoyage du séchoir' + (prod ? ' — ' + prod : ''), details, visible: [], fait: true });
+    toast('Ménage inscrit — ' + salles.length + (salles.length > 1 ? ' lieux' : ' lieu'));
   };
 }
 
