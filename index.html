@@ -378,7 +378,7 @@ function enfiler(fn, a) {
   return it;
 }
 // Refus de contenu : définitifs. Tout le reste (réseau, lenteur ou panne de Google, verrou, code) est réessayé plus tard.
-const REFUS_DEFINITIF = /Type de tâche inconnu|Tâche introuvable|annulée et ne peut plus|annulée entre-temps|Choisissez au moins une salle|Statut invalide|motif est requis|Réservé à l|Élément introuvable|Salle inconnue|date invalide|Aucun foliaire|Action inconnue|Foliaire : produit|Message vide|Pesée|Lutte intégrée :|Formation :|Étalonnage :|Dépistage :|Récolte :/i;
+const REFUS_DEFINITIF = /Type de tâche inconnu|Tâche introuvable|annulée et ne peut plus|annulée entre-temps|Choisissez au moins une salle|Statut invalide|motif est requis|Réservé à l|Élément introuvable|Salle inconnue|date invalide|Aucun foliaire|Action inconnue|Foliaire : produit|Message vide|Pesée|Lutte intégrée :|Formation :|Étalonnage :|Dépistage :|Récolte :|RootShield :/i;
 let envoiEnCours = false, envoiMinuterie = null, envoiDelai = 3000;
 function planifierEnvoi(ms) { clearTimeout(envoiMinuterie); envoiMinuterie = setTimeout(viderFile, ms); }
 async function viderFile() {
@@ -835,6 +835,10 @@ function bindCards(root) {
     // Affichage immédiat (même règle que le serveur), envoi en arrière-plan
     const fait = b.dataset.a === 'fait';
     if (fait && t.type === 'Foliaire') return formFoliaire(t);  // quantités demandées, inscrites ensuite au registre GACP
+    if (fait && estRS(t)) {  // RootShield WP : fiche obligatoire ; réapplication réservée aux personnes autorisées au dépistage
+      if (/réapplication/i.test(t.titre || '') && !peutDepister()) return toast('Réapplication RootShield réservée à : ' + ((S.d.depistage && S.d.depistage.autorises) || []).join(', '));
+      return formRootshield(t);
+    }
     if (fait && t.type === 'Lutte intégrée' && /^d[ée]pistage/i.test(t.titre || '') && !peutDepister())
       return toast('Dépistage réservé à : ' + ((S.d.depistage && S.d.depistage.autorises) || []).join(', '));
     if (fait && t.type === 'Lutte intégrée' && !/^dépistage/i.test(t.titre || '') && !/commande/i.test(t.titre || '')) return formLutte(t);  // lâcher d'auxiliaires
@@ -851,6 +855,52 @@ const pillCase = (name, v, on, type) => '<label><input type="' + (type || 'check
 const cochees = name => [...document.querySelectorAll('input[name="' + name + '"]:checked')].map(i => i.value);
 const equipe = () => { const n = (S.d.employes || []).slice(); if (S.d.moi && n.indexOf(S.d.moi) < 0) n.unshift(S.d.moi); return n; };
 /* Lutte intégrée cochée faite (lâcher d'auxiliaires) : auxiliaire ou produit, salles, date, fait par → colonne Application */
+/* ---------- RootShield WP selon l'étiquette (trempage avant la plantation ; réapplication si justifiée, après dépistage) ---------- */
+const estRS = t => !!t && t.type === 'Lutte intégrée' && /^rootshield wp — (trempage|réapplication)/i.test(String(t.titre || '').trim());
+const CHOIX_RS = ['Jaunissement ou affaiblissement de plants par zone, suspicion d\'atteinte racinaire', 'Racines brunes ou molles',
+  'Flétrissement malgré un sol humide', 'Pourriture au collet ou plants dépérissants', 'Autre', 'Aucun symptôme'];
+const ZONES_RS = ['bed 1', 'bed 2', 'bed 3', 'bed 4', 'toute la salle'];
+const radioRS = (name, vals) => vals.map(x => '<label><input type="radio" name="' + name + '" value="' + esc(x) + '"><span>' + esc(x) + '</span></label>').join('');
+function formRootshield(t) {
+  const reapp = /réapplication/i.test(t.titre || '');
+  ouvertId = t.id;
+  open('<h3>' + (reapp ? 'RootShield WP — réapplication' : 'RootShield WP — trempage') + '<button class="icon-btn" id="x">✕</button></h3>' +
+    '<div>' + esc(t.salle) + ' — ' + esc(t.titre) + '</div>' +
+    (reapp ? '<label>Dépistage racinaire (un seul choix)</label><div class="pills">' + radioRS('rs-c', CHOIX_RS) + '</div>' +
+      '<div id="rs-autre-bloc" hidden><label>Préciser (Autre)</label><input type="text" id="rs-autre" maxlength="120"></div>' : '') +
+    '<div id="rs-appli">' + (reapp ? '<label>Zone</label><div class="pills">' + radioRS('rs-z', ZONES_RS) + '</div>' : '') +
+    '<label>Dose (g)</label><input type="number" id="rs-dose" min="0" step="any" inputmode="decimal">' +
+    '<label>Volume d’eau (L)</label><input type="number" id="rs-vol" min="0" step="any" inputmode="decimal"></div>' +
+    '<label>' + (reapp ? 'Fait par (dépisté par)' : 'Fait par') + '</label><div class="pills">' + equipe().map(n => pillCase('rs-p', n, n === S.d.moi)).join('') + '</div>' +
+    '<div class="err" id="rs-err"></div>' +
+    '<div class="foot"><button class="btn" id="rs-no">Fermer</button><button class="btn pri" id="rs-ok">✓ Confirmer</button></div>');
+  $('x').onclick = $('rs-no').onclick = close;
+  const val = n => { const i = document.querySelector('input[name="' + n + '"]:checked'); return i ? i.value : ''; };
+  if (reapp) document.querySelectorAll('input[name="rs-c"]').forEach(i => i.onchange = () => {
+    $('rs-autre-bloc').hidden = val('rs-c') !== 'Autre';
+    $('rs-appli').hidden = val('rs-c') === 'Aucun symptôme';
+  });
+  $('rs-ok').onclick = () => {
+    const err = m => { $('rs-err').textContent = m; };
+    const faitPar = cochees('rs-p'), rs = { etape: reapp ? 'reapplication' : 'trempage', faitPar };
+    if (reapp) {
+      rs.choix = val('rs-c');
+      if (!rs.choix) return err('Choisissez le résultat du dépistage.');
+      if (rs.choix === 'Autre') { rs.autre = $('rs-autre').value.trim(); if (!rs.autre) return err('Précisez le symptôme.'); }
+    }
+    const aucun = rs.choix === 'Aucun symptôme';
+    if (!aucun) {
+      if (reapp) { rs.zone = val('rs-z'); if (!rs.zone) return err('Choisissez la zone.'); }
+      rs.dose = parseFloat(String($('rs-dose').value).replace(',', '.'));
+      rs.volume = parseFloat(String($('rs-vol').value).replace(',', '.'));
+      if (!(rs.dose > 0) || !(rs.volume > 0)) return err('Indiquez la dose (g) et le volume d’eau (L).');
+    }
+    if (!faitPar.length) return err('Indiquez qui l’a fait.');
+    close();
+    enfiler('changerStatut', { id: t.id, statut: 'fait', appli: { rootshield: rs } });
+    toast(aucun ? 'RootShield : non requise (aucun symptôme)' : 'RootShield WP inscrit');
+  };
+}
 function formLutte(t) {
   const sal = (S.d.salles || []).includes(t.salle) ? t.salle : null;
   ouvertId = t.id;
@@ -1288,6 +1338,8 @@ const nombreFr = n => String(Math.round(n * 1000) / 1000).replace('.', ',');
 const normTxt = x => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
 function texteAppli(t) {
   const a = lireAppli(t); if (!a) return '';
+  if (a.rootshield) { const r = a.rootshield; return r.choix === 'Aucun symptôme' ? 'Non requise — aucun symptôme' + (r.faitPar ? ' · dépisté par ' + r.faitPar : '')
+    : ['RootShield WP ' + nombreFr(r.dose) + ' g / ' + nombreFr(r.volume) + ' L', r.zone, r.faitPar ? 'par ' + r.faitPar : ''].filter(Boolean).join(' · '); }
   if (a.lutte) return [a.lutte.auxiliaire, (a.lutte.salles || []).join(', '), a.lutte.faitPar ? 'par ' + a.lutte.faitPar : ''].filter(Boolean).join(' · ');
   const prods = produitsAppli(a).map(p => p.produit + (p.quantite ? ' ' + nombreFr(p.quantite) + (p.unite ? ' ' + p.unite : '') : '')).join(' + ');
   return [prods, a.bouillie ? 'bouillie ' + nombreFr(a.bouillie) + ' L' : ''].filter(Boolean).join(' · ');
