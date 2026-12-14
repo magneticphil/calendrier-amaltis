@@ -357,7 +357,7 @@ function appliquerAction(taches, it) {
 /** Les actions encore en file, par-dessus les données reçues du serveur. */
 function superposerFile() { if (!S.d || !S.d.taches) return; fileLire().forEach(it => { try { appliquerAction(S.d.taches, it); } catch (e) {} }); }
 const ARGS_ENVOI = {
-  changerStatut: (a, req) => [a.id, a.statut, a.motif || '', !!a.serie, true, req, a.appli || null, a.sechoir || null, a.outils || null],
+  changerStatut: (a, req) => [a.id, a.statut, a.motif || '', !!a.serie, true, req, a.appli || null, a.sechoir || null, a.outils || null, a.inspection || null],
   publierMessage: (a, req) => [a, req],
   actionMessage: (a, req) => [a.ids, a.action, req],
   retablirTache: (a, req) => [a.id, true, req],
@@ -378,7 +378,7 @@ function enfiler(fn, a) {
   return it;
 }
 // Refus de contenu : définitifs. Tout le reste (réseau, lenteur ou panne de Google, verrou, code) est réessayé plus tard.
-const REFUS_DEFINITIF = /Type de tâche inconnu|Tâche introuvable|annulée et ne peut plus|annulée entre-temps|Choisissez au moins une salle|Statut invalide|motif est requis|Réservé à l|Élément introuvable|Salle inconnue|date invalide|Aucun foliaire|Action inconnue|Foliaire : produit|Message vide|Pesée|Lutte intégrée :|Formation :|Étalonnage :|Dépistage :|Récolte :|RootShield :/i;
+const REFUS_DEFINITIF = /Type de tâche inconnu|Tâche introuvable|annulée et ne peut plus|annulée entre-temps|Choisissez au moins une salle|Statut invalide|motif est requis|Réservé à l|Élément introuvable|Salle inconnue|date invalide|Aucun foliaire|Action inconnue|Foliaire : produit|Message vide|Pesée|Lutte intégrée :|Formation :|Étalonnage :|Dépistage :|Récolte :|RootShield :|Séchoirs :/i;
 let envoiEnCours = false, envoiMinuterie = null, envoiDelai = 3000;
 function planifierEnvoi(ms) { clearTimeout(envoiMinuterie); envoiMinuterie = setTimeout(viderFile, ms); }
 async function viderFile() {
@@ -842,6 +842,7 @@ function bindCards(root) {
     if (fait && t.type === 'Lutte intégrée' && /^d[ée]pistage/i.test(t.titre || '') && !peutDepister())
       return toast('Dépistage réservé à : ' + ((S.d.depistage && S.d.depistage.autorises) || []).join(', '));
     if (fait && t.type === 'Lutte intégrée' && !/^dépistage/i.test(t.titre || '') && !/commande/i.test(t.titre || '')) return formLutte(t);  // lâcher d'auxiliaires
+    if (fait && /^vider les séchoirs/i.test(String(t.titre || '').trim())) return formVider(t);  // inspection visuelle et matériel écarté (GACP)
     if (fait && t.type === 'Récolte' && /^Salle [3-7]$/.test(t.salle || '')) return formSechoir(t);  // séchoir obligatoire (registre de séchage)
     // Emballage (salles 3 à 7) : cochée faite tout de suite, puis fiche Pesée (fermée sans saisie → « pesée manquante »)
     if (fait && estEmballage(t)) { enfiler('changerStatut', { id: t.id, statut: 'fait' }); toast('Marquée comme faite'); return formPesee(t, true); }
@@ -869,8 +870,8 @@ function formRootshield(t) {
     (reapp ? '<label>Dépistage racinaire (un seul choix)</label><div class="pills">' + radioRS('rs-c', CHOIX_RS) + '</div>' +
       '<div id="rs-autre-bloc" hidden><label>Préciser (Autre)</label><input type="text" id="rs-autre" maxlength="120"></div>' : '') +
     '<div id="rs-appli">' + (reapp ? '<label>Zone</label><div class="pills">' + radioRS('rs-z', ZONES_RS) + '</div>' : '') +
-    '<label>Dose (g)</label><input type="number" id="rs-dose" min="0" step="any" inputmode="decimal">' +
-    '<label>Volume d’eau (L)</label><input type="number" id="rs-vol" min="0" step="any" inputmode="decimal"></div>' +
+    '<label>Dose (g)</label><input type="text" id="rs-dose" inputmode="decimal">' +
+    '<label>Volume d’eau (L)</label><input type="text" id="rs-vol" inputmode="decimal"></div>' +
     '<label>' + (reapp ? 'Fait par (dépisté par)' : 'Fait par') + '</label><div class="pills">' + equipe().map(n => pillCase('rs-p', n, n === S.d.moi)).join('') + '</div>' +
     '<div class="err" id="rs-err"></div>' +
     '<div class="foot"><button class="btn" id="rs-no">Fermer</button><button class="btn pri" id="rs-ok">✓ Confirmer</button></div>');
@@ -924,7 +925,7 @@ function formLutte(t) {
     toast('Lutte intégrée inscrite');
   };
 }
-const SUJETS_FORMATION = ['application foliaire / antiparasitaires', 'dépistage des ravageurs', 'hygiène', 'ménage de salle', 'arrosage', 'autre'];
+const SUJETS_FORMATION = ['application foliaire / antiparasitaires', 'dépistage des ravageurs', 'hygiène', 'ménage de salle', 'arrosage', 'Conduite du climat', 'Récolte', 'Nettoyage et entretien de l\'équipement', 'autre'];
 const INSTRUMENTS = ['crayon pH', 'crayon EC/ppm'];
 function appliquerSaisie(it) {
   const a = it.a, cle = a.onglet || (it.fn === 'enregistrerFormation' ? 'Formations' : 'Étalonnage'), liste = cle === 'Formations' ? 'formations' : 'etalonnages';
@@ -1009,6 +1010,35 @@ function formEtalonnage() {
 }
 
 /* ---------- Récolte : choix du séchoir (registre de séchage, GACP) ---------- */
+/* ---------- Vider les séchoirs (GACP) : inspection visuelle et matériel écarté, notés à la fin des Détails ---------- */
+function formVider(t) {
+  ouvertId = t.id;
+  open('<h3>Séchoirs vidés<button class="icon-btn" id="x">✕</button></h3>' +
+    '<div>' + esc(t.salle) + ' — ' + esc(t.titre || t.type) + '</div>' +
+    '<label>Inspection visuelle faite (moisissure, matière étrangère)</label><div class="foot" style="justify-content:flex-start">' +
+    '<button class="btn" data-iv="oui">Oui</button><button class="btn" data-iv="non">Non</button></div>' +
+    '<label>Matériel écarté</label><div class="foot" style="justify-content:flex-start">' +
+    '<button class="btn" data-me="non">Non</button><button class="btn" data-me="oui">Oui</button></div>' +
+    '<div id="vs-g-bloc" hidden><label>Quantité écartée (g)</label><input type="text" id="vs-g" inputmode="decimal" placeholder="ex. 12,5"></div>' +
+    '<div class="err" id="vs-err"></div>' +
+    '<div class="foot"><button class="btn" id="vs-no">Annuler</button><button class="btn pri" id="vs-ok">✓ Confirmer</button></div>');
+  let visuelle = '', ecarte = '';
+  $('x').onclick = $('vs-no').onclick = close;
+  const choix = (attr, fn) => $('panel').querySelectorAll('[' + attr + ']').forEach(b => b.onclick = () => {
+    $('panel').querySelectorAll('[' + attr + ']').forEach(x => x.classList.toggle('pri', x === b));
+    $('vs-err').textContent = ''; fn(b.getAttribute(attr));
+  });
+  choix('data-iv', x => { visuelle = x; });
+  choix('data-me', x => { ecarte = x; $('vs-g-bloc').hidden = x !== 'oui'; });
+  $('vs-ok').onclick = () => {
+    if (!visuelle) return $('vs-err').textContent = 'Indiquez si l’inspection visuelle a été faite.';
+    if (!ecarte) return $('vs-err').textContent = 'Indiquez si du matériel a été écarté.';
+    let g = 'non';
+    if (ecarte === 'oui') { g = parseFloat(String($('vs-g').value).replace(',', '.')); if (!(g > 0)) return $('vs-err').textContent = 'Indiquez la quantité écartée (g).'; }
+    enfiler('changerStatut', { id: t.id, statut: 'fait', inspection: { visuelle, ecarte: g } });
+    close(); toast('Séchoirs vidés · inspection visuelle : ' + visuelle + ' · matériel écarté : ' + (g === 'non' ? 'non' : nombreFr(g) + ' g'));
+  };
+}
 function formSechoir(t) {
   ouvertId = t.id;
   open('<h3>Récolte faite<button class="icon-btn" id="x">✕</button></h3>' +
