@@ -1015,6 +1015,8 @@ function formVider(t) {
   ouvertId = t.id;
   open('<h3>Séchoirs vidés<button class="icon-btn" id="x">✕</button></h3>' +
     '<div>' + esc(t.salle) + ' — ' + esc(t.titre || t.type) + '</div>' +
+    '<label>Fin de séchage confirmée (craquement des tiges, toucher, aspect)</label><div class="foot" style="justify-content:flex-start">' +
+    '<button class="btn" data-fs="oui">Oui</button><button class="btn" data-fs="non">Non</button></div>' +
     '<label>Inspection visuelle faite (moisissure, matière étrangère)</label><div class="foot" style="justify-content:flex-start">' +
     '<button class="btn" data-iv="oui">Oui</button><button class="btn" data-iv="non">Non</button></div>' +
     '<label>Matériel écarté</label><div class="foot" style="justify-content:flex-start">' +
@@ -1022,21 +1024,23 @@ function formVider(t) {
     '<div id="vs-g-bloc" hidden><label>Quantité écartée (g)</label><input type="text" id="vs-g" inputmode="decimal" placeholder="ex. 12,5"></div>' +
     '<div class="err" id="vs-err"></div>' +
     '<div class="foot"><button class="btn" id="vs-no">Annuler</button><button class="btn pri" id="vs-ok">✓ Confirmer</button></div>');
-  let visuelle = '', ecarte = '';
+  let sechage = '', visuelle = '', ecarte = '';
   $('x').onclick = $('vs-no').onclick = close;
   const choix = (attr, fn) => $('panel').querySelectorAll('[' + attr + ']').forEach(b => b.onclick = () => {
     $('panel').querySelectorAll('[' + attr + ']').forEach(x => x.classList.toggle('pri', x === b));
     $('vs-err').textContent = ''; fn(b.getAttribute(attr));
   });
+  choix('data-fs', x => { sechage = x; });
   choix('data-iv', x => { visuelle = x; });
   choix('data-me', x => { ecarte = x; $('vs-g-bloc').hidden = x !== 'oui'; });
   $('vs-ok').onclick = () => {
+    if (!sechage) return $('vs-err').textContent = 'Indiquez si la fin de séchage est confirmée.';
     if (!visuelle) return $('vs-err').textContent = 'Indiquez si l’inspection visuelle a été faite.';
     if (!ecarte) return $('vs-err').textContent = 'Indiquez si du matériel a été écarté.';
     let g = 'non';
     if (ecarte === 'oui') { g = parseFloat(String($('vs-g').value).replace(',', '.')); if (!(g > 0)) return $('vs-err').textContent = 'Indiquez la quantité écartée (g).'; }
-    enfiler('changerStatut', { id: t.id, statut: 'fait', inspection: { visuelle, ecarte: g } });
-    close(); toast('Séchoirs vidés · inspection visuelle : ' + visuelle + ' · matériel écarté : ' + (g === 'non' ? 'non' : nombreFr(g) + ' g'));
+    enfiler('changerStatut', { id: t.id, statut: 'fait', inspection: { sechage, visuelle, ecarte: g } });
+    close(); toast('Séchoirs vidés · fin de séchage confirmée : ' + sechage + ' · inspection visuelle : ' + visuelle + ' · matériel écarté : ' + (g === 'non' ? 'non' : nombreFr(g) + ' g'));
   };
 }
 function formSechoir(t) {
