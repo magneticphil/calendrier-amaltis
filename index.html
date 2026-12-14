@@ -357,7 +357,7 @@ function appliquerAction(taches, it) {
 /** Les actions encore en file, par-dessus les données reçues du serveur. */
 function superposerFile() { if (!S.d || !S.d.taches) return; fileLire().forEach(it => { try { appliquerAction(S.d.taches, it); } catch (e) {} }); }
 const ARGS_ENVOI = {
-  changerStatut: (a, req) => [a.id, a.statut, a.motif || '', !!a.serie, true, req, a.appli || null, a.sechoir || null, a.outils || null, a.inspection || null],
+  changerStatut: (a, req) => [a.id, a.statut, a.motif || '', !!a.serie, true, req, a.appli || null, a.sechoir || null, a.outils || null, a.inspection || null, a.circulation || null],
   publierMessage: (a, req) => [a, req],
   actionMessage: (a, req) => [a.ids, a.action, req],
   retablirTache: (a, req) => [a.id, true, req],
@@ -1049,12 +1049,19 @@ function formSechoir(t) {
     '<div>' + esc(t.salle) + ' — ' + esc(t.titre || t.type) + '</div>' +
     '<label>Séchoir</label><div class="foot" style="justify-content:flex-start">' +
     '<button class="btn" data-s="1">Séchoir 1</button><button class="btn" data-s="2">Séchoir 2</button></div>' +
+    '<label>Circulation d’air en marche (ventilation / déshumidification)</label><div class="foot" style="justify-content:flex-start">' +
+    '<button class="btn" data-ca="oui">Oui</button><button class="btn" data-ca="non">Non</button></div>' +
     '<label>Outils de coupe et contenants propres</label><div class="foot" style="justify-content:flex-start">' +
     '<button class="btn" data-o="oui">Oui</button><button class="btn" data-o="non">Non</button></div>' +
     '<div class="err" id="s-err"></div>' +
     '<div class="foot"><button class="btn" id="s-no">Annuler</button><button class="btn pri" id="s-ok">✓ Confirmer</button></div>');
-  let choix = 0, outils = '';
+  let choix = 0, outils = '', circulation = '';
   $('x').onclick = $('s-no').onclick = close;
+  $('panel').querySelectorAll('[data-ca]').forEach(b => b.onclick = () => {
+    circulation = b.dataset.ca;
+    $('panel').querySelectorAll('[data-ca]').forEach(x => x.classList.toggle('pri', x === b));
+    $('s-err').textContent = '';
+  });
   $('panel').querySelectorAll('[data-o]').forEach(b => b.onclick = () => {
     outils = b.dataset.o;
     $('panel').querySelectorAll('[data-o]').forEach(x => x.classList.toggle('pri', x === b));
@@ -1067,9 +1074,10 @@ function formSechoir(t) {
   });
   $('s-ok').onclick = () => {
     if (!choix) return $('s-err').textContent = 'Choisissez le séchoir (1 ou 2).';
+    if (!circulation) return $('s-err').textContent = 'Indiquez si la circulation d’air est en marche.';
     if (!outils) return $('s-err').textContent = 'Indiquez si les outils de coupe et les contenants sont propres.';
-    enfiler('changerStatut', { id: t.id, statut: 'fait', sechoir: choix, outils });
-    close(); toast('Récolte faite · séchoir ' + choix + ' · outils et contenants propres : ' + outils);
+    enfiler('changerStatut', { id: t.id, statut: 'fait', sechoir: choix, outils, circulation });
+    close(); toast('Récolte faite · séchoir ' + choix + ' · circulation d\'air : ' + circulation + ' · outils et contenants propres : ' + outils);
   };
 }
 
