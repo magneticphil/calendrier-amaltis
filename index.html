@@ -806,7 +806,7 @@ function card(t, withDate) {
     : (t.creePar === 'auto' ? 'Planifiée automatiquement' : 'Planifié par ' + t.creePar) +
       (t.modifPar && t.modifPar !== 'auto' ? ' · modifié par ' + t.modifPar : '');
   return '<div class="card ' + t.statut + '"><div class="bar" style="background:' + (COUL[t.type] || '#999') + '"></div><div class="body">' +
-    '<div class="ttl">' + esc(titreAvecRound(t.salle, titreCarte)) + '</div>' + infoEtiquette(t) +
+    '<div class="ttl">' + esc(titreAvecRound(t.salle, titreCarte)) + '</div>' +
     (enJaponais() ? (j => j ? '<div class="jp" lang="ja">' + esc(j) + '</div>' : '')(jpTitre(t,
       trimEnCours ? '中・' + Math.max(1, jourTrim) + '日目' : deleafEnCours ? '・作業中（' + Math.max(1, jourDeleaf) + '日目）' : (trimFini || deleafFini) ? '・完了' : '')) : '') +
     '<div class="row1"><span class="badge" style="color:' + (COUL[t.type] || '#999') + '">' + esc(t.type) + '</span>' +
@@ -1388,67 +1388,6 @@ function texteAppli(t) {
 }
 /* Foliaire fait : un ou plusieurs produits de la liste (onglet Produits), quantité calculée selon la dose par litre et la bouillie.
    Seules les quantités du même produit dans la même salle sont proposées (jamais celles d'un autre produit). */
-/* ---------- Foliaires : règles des étiquettes canadiennes (avertissements seulement, jamais de blocage) ----------
-   max : dose maximale par litre de bouillie ; veg : végétatif seulement (sinon permis en végétatif et en floraison, jusqu'à la récolte) ;
-   intervalle : jours minimum entre deux applications ; maxCycle / maxAn : nombre maximal d'applications ; fongicide : à tenir à l'écart de BioCeres. */
-const ETIQ = [
-  { cle: /zero\s*tol/i, nom: 'ZeroTol', u: 'ml', max: 10, reentree: 'feuillage sec, min. 4 h', fongicide: true, intervalle: 7 },
-  { cle: /r[ée]galia/i, nom: 'Regalia Maxx', u: 'ml', max: 2.5, reentree: 'feuillage sec, min. 4 h', fongicide: true, veg: true },
-  { cle: /suff?\s*-?\s*oil|sof+t?\s*oil|sofolix|sofoilx/i, nom: 'SuffOil-X', u: 'ml', max: 20, courant: 13, reentree: '12 h', veg: true, intervalle: 14, maxCycle: 6 },
-  { cle: /mil\s*stop/i, nom: 'MilStop', u: 'g', max: 4, reentree: '4 h', fongicide: true, veg: true, intervalle: 7, maxAn: 10 },
-  { cle: /bio\s*ceres/i, nom: 'BioCeres G WP', u: 'g', max: 4, reentree: '4 h', veg: true, bioceres: true },
-  { cle: /roots?\s*shield\s*hc|shield\s*foliaire/i, nom: 'RootShield HC', u: 'g', max: 10, reentree: '4 h', fongicide: true },
-];
-const etiqDe = nom => ETIQ.find(e => e.cle.test(String(nom || ''))) || null;
-const etiqsTache = t => { const a = lireAppli(t), noms = a ? produitsAppli(a).map(p => p.produit) : [t.titre];
-  return [...new Set(noms.map(etiqDe).filter(Boolean))]; };
-/** Ligne d'information des cartes Foliaire : dose par litre (onglet Produits), dose maximale et réentrée. */
-function infoEtiquette(t) {
-  if (t.type !== 'Foliaire' || t.statut === 'annulée') return '';
-  const cat = (S.d && S.d.produitsFoliaires) || [];
-  const l = etiqsTache(t).map(e => { const c = cat.find(p => e.cle.test(p.nom));
-    return e.nom + ' : ' + (c && c.dose ? nombreFr(c.dose) + ' ' + e.u + '/L · ' : '') + 'max ' + nombreFr(e.max) + ' ' + e.u + '/L' +
-      (e.courant ? ' (usage courant ' + e.courant + ')' : '') + ' · réentrée : ' + e.reentree; });
-  return l.length ? '<div class="meta">' + esc(l.join(' | ')) + '</div>' : '';
-}
-/** Avertissements (non bloquants) d'un foliaire sur le point d'être inscrit : dose, stade, intervalles. */
-function avertFoliaire(t, appli) {
-  const av = [], jour = t.date && t.date < S.d.today ? t.date : S.d.today, salle = t.salle;
-  const enG = p => { const q = p.quantite; return p.unite === 'L' || p.unite === 'kg' ? q * 1000 : q; };
-  const fam = u => u === 'ml' || u === 'L' ? 'ml' : u === 'g' || u === 'kg' ? 'g' : '';
-  const miens = [];
-  (appli.produits || []).forEach(p => { const e = etiqDe(p.produit); if (!e) return; if (!miens.includes(e)) miens.push(e);
-    if (fam(p.unite) !== e.u || !appli.bouillie) return;
-    const d = enG(p) / appli.bouillie;
-    if (d > e.max + 1e-9) av.push(e.nom + ' : ' + nombreFr(Math.round(d * 100) / 100) + ' ' + e.u + '/L, au-dessus du maximum de l’étiquette (' + nombreFr(e.max) + ' ' + e.u + '/L).');
-    else if (e.courant && d > e.courant + 1e-9) av.push(e.nom + ' : ' + nombreFr(Math.round(d * 100) / 100) + ' ' + e.u + '/L, au-dessus de l’usage courant (' + e.courant + ' ' + e.u + '/L) : réservé aux aleurodes (max ' + e.max + ').');
-  });
-  if (!miens.length) return av;
-  const c = cycleAt(salle, jour);
-  if (!SALLES_MERES.includes(salle) && c && c.source !== 'lot' && c.floraison && jour >= c.floraison) {
-    miens.forEach(e => {
-      if (e.veg) av.push(e.nom + ' : végétatif seulement selon l’étiquette (floraison commencée le ' + shortDate(c.floraison) + ').');
-    });
-  }
-  const autres = S.d.taches.filter(x => x.id !== t.id && x.type === 'Foliaire' && x.salle === salle && x.statut !== 'annulée' && x.date)
-    .map(x => ({ x, es: etiqsTache(x) }));
-  const quand = x => shortDate(x.date) + (x.statut === 'fait' ? '' : ' (prévu)');
-  miens.forEach(e => {
-    if (e.intervalle) autres.filter(o => o.es.includes(e) && Math.abs(diffD(o.x.date, jour)) < e.intervalle).forEach(o =>
-      av.push(e.nom + ' : aussi le ' + quand(o.x) + ', à ' + Math.abs(diffD(o.x.date, jour)) + ' j — minimum ' + e.intervalle + ' j entre deux applications.'));
-    if (e.maxCycle && c) { const n = autres.filter(o => o.x.statut === 'fait' && o.es.includes(e) && o.x.date >= c.debut && (!c.fin || o.x.date <= c.fin)).length + 1;
-      if (n > e.maxCycle) av.push(e.nom + ' : ' + n + 'e application du cycle (maximum ' + e.maxCycle + ').'); }
-    if (e.maxAn) { const n = autres.filter(o => o.x.statut === 'fait' && o.es.includes(e) && o.x.date.slice(0, 4) === jour.slice(0, 4)).length + 1;
-      if (n > e.maxAn) av.push(e.nom + ' : ' + n + 'e application de l’année (maximum ' + e.maxAn + ' ; seuls les 90 derniers jours sont sur le téléphone).'); }
-  });
-  // BioCeres : aucun fongicide dans les 4 jours avant ni les 2 jours après
-  const fenetre = (b, f) => { const d = diffD(b, f); return d >= -4 && d <= 2; };
-  if (miens.some(e => e.bioceres)) autres.filter(o => o.es.some(e => e.fongicide) && fenetre(jour, o.x.date)).forEach(o =>
-    av.push('BioCeres G WP : fongicide (' + o.es.filter(e => e.fongicide).map(e => e.nom).join(', ') + ') le ' + quand(o.x) + ' — aucun fongicide 4 j avant ni 2 j après BioCeres.'));
-  if (miens.some(e => e.fongicide)) autres.filter(o => o.es.some(e => e.bioceres) && fenetre(o.x.date, jour)).forEach(o =>
-    av.push(miens.filter(e => e.fongicide).map(e => e.nom).join(', ') + ' : BioCeres G WP le ' + quand(o.x) + ' — aucun fongicide 4 j avant ni 2 j après BioCeres.'));
-  return [...new Set(av)];
-}
 function formFoliaire(t) {
   const cat = (S.d && S.d.produitsFoliaires) || [];
   // Noms de l'onglet « Produits homologués » (ex. « ZeroTol », « RootShield HC ») reliés au catalogue de doses (« Zerotol », « Roots Shield HC »)
@@ -1550,8 +1489,6 @@ function formFoliaire(t) {
     pret = appli;
     $('g-recap').innerHTML = '<b>À inscrire au registre (' + esc(t.salle) + ', ' + esc(t.date || '') + ') :</b><br>' +
       produits.map(p => esc(p.produit) + ' — ' + nombreFr(p.quantite) + ' ' + esc(p.unite)).join('<br>') + '<br>dans ' + nombreFr(appli.bouillie) + ' L de bouillie · ' + esc(appli.mode) + '<br>Raison : ' + esc(appli.raison) + '<br>Fait par : ' + esc(appli.faitPar.join(', '));
-    const av = avertFoliaire(t, appli);  // étiquettes : avertissements, la saisie reste permise
-    if (av.length) $('g-recap').innerHTML += '<div class="late" style="margin-top:6px"><b>⚠ À vérifier (étiquette) :</b><br>' + av.map(esc).join('<br>') + '</div>';
     $('g-recap').style.display = '';
     $('g-ok').textContent = '✓ Confirmer';
   };
