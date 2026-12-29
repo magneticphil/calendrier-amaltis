@@ -1389,10 +1389,10 @@ function texteAppli(t) {
 /* Foliaire fait : un ou plusieurs produits de la liste (onglet Produits), quantité calculée selon la dose par litre et la bouillie.
    Seules les quantités du même produit dans la même salle sont proposées (jamais celles d'un autre produit). */
 /* ---------- Foliaires : règles des étiquettes canadiennes (avertissements seulement, jamais de blocage) ----------
-   max : dose maximale par litre de bouillie ; veg : végétatif seulement ; floMaxSem : consigne interne (ZeroTol jusqu'à Flo S2) ;
+   max : dose maximale par litre de bouillie ; veg : végétatif seulement (sinon permis en végétatif et en floraison, jusqu'à la récolte) ;
    intervalle : jours minimum entre deux applications ; maxCycle / maxAn : nombre maximal d'applications ; fongicide : à tenir à l'écart de BioCeres. */
 const ETIQ = [
-  { cle: /zero\s*tol/i, nom: 'ZeroTol', u: 'ml', max: 10, reentree: 'feuillage sec, min. 4 h', fongicide: true, floMaxSem: 2, intervalle: 7 },
+  { cle: /zero\s*tol/i, nom: 'ZeroTol', u: 'ml', max: 10, reentree: 'feuillage sec, min. 4 h', fongicide: true, intervalle: 7 },
   { cle: /r[ée]galia/i, nom: 'Regalia Maxx', u: 'ml', max: 2.5, reentree: 'feuillage sec, min. 4 h', fongicide: true, veg: true },
   { cle: /suff?\s*-?\s*oil|sof+t?\s*oil|sofolix|sofoilx/i, nom: 'SuffOil-X', u: 'ml', max: 20, courant: 13, reentree: '12 h', veg: true, intervalle: 14, maxCycle: 6 },
   { cle: /mil\s*stop/i, nom: 'MilStop', u: 'g', max: 4, reentree: '4 h', fongicide: true, veg: true, intervalle: 7, maxAn: 10 },
@@ -1426,10 +1426,8 @@ function avertFoliaire(t, appli) {
   if (!miens.length) return av;
   const c = cycleAt(salle, jour);
   if (!SALLES_MERES.includes(salle) && c && c.source !== 'lot' && c.floraison && jour >= c.floraison) {
-    const sem = Math.ceil((diffD(c.floraison, jour) + 1) / 7);
     miens.forEach(e => {
       if (e.veg) av.push(e.nom + ' : végétatif seulement selon l’étiquette (floraison commencée le ' + shortDate(c.floraison) + ').');
-      else if (e.floMaxSem && sem > e.floMaxSem) av.push(e.nom + ' : consigne interne jusqu’à Flo S' + e.floMaxSem + ' (salle en Flo S' + sem + ').');
     });
   }
   const autres = S.d.taches.filter(x => x.id !== t.id && x.type === 'Foliaire' && x.salle === salle && x.statut !== 'annulée' && x.date)
