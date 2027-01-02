@@ -857,7 +857,7 @@ const cochees = name => [...document.querySelectorAll('input[name="' + name + '"
 const equipe = () => { const n = (S.d.employes || []).slice(); if (S.d.moi && n.indexOf(S.d.moi) < 0) n.unshift(S.d.moi); return n; };
 /* Lutte intégrée cochée faite (lâcher d'auxiliaires) : auxiliaire ou produit, salles, date, fait par → colonne Application */
 /* ---------- RootShield WP selon l'étiquette (trempage avant la plantation ; réapplication si justifiée, après dépistage) ---------- */
-const estRS = t => !!t && t.type === 'Lutte intégrée' && /^rootshield wp — (trempage|réapplication)/i.test(String(t.titre || '').trim());
+const estRS = t => !!t && t.type === 'Lutte intégrée' && /^rootshield( plus)? wp — (trempage|réapplication)/i.test(String(t.titre || '').trim());
 const CHOIX_RS = ['Jaunissement ou affaiblissement de plants par zone, suspicion d\'atteinte racinaire', 'Racines brunes ou molles',
   'Flétrissement malgré un sol humide', 'Pourriture au collet ou plants dépérissants', 'Autre', 'Aucun symptôme'];
 const ZONES_RS = ['bed 1', 'bed 2', 'bed 3', 'bed 4', 'toute la salle'];
@@ -865,7 +865,7 @@ const radioRS = (name, vals) => vals.map(x => '<label><input type="radio" name="
 function formRootshield(t) {
   const reapp = /réapplication/i.test(t.titre || '');
   ouvertId = t.id;
-  open('<h3>' + (reapp ? 'RootShield WP — réapplication' : 'RootShield WP — trempage') + '<button class="icon-btn" id="x">✕</button></h3>' +
+  open('<h3>' + (reapp ? 'RootShield Plus WP — réapplication' : 'RootShield Plus WP — trempage') + '<button class="icon-btn" id="x">✕</button></h3>' +
     '<div>' + esc(t.salle) + ' — ' + esc(t.titre) + '</div>' +
     (reapp ? '<label>Dépistage racinaire (un seul choix)</label><div class="pills">' + radioRS('rs-c', CHOIX_RS) + '</div>' +
       '<div id="rs-autre-bloc" hidden><label>Préciser (Autre)</label><input type="text" id="rs-autre" maxlength="120"></div>' : '') +
@@ -899,7 +899,7 @@ function formRootshield(t) {
     if (!faitPar.length) return err('Indiquez qui l’a fait.');
     close();
     enfiler('changerStatut', { id: t.id, statut: 'fait', appli: { rootshield: rs } });
-    toast(aucun ? 'RootShield : non requise (aucun symptôme)' : 'RootShield WP inscrit');
+    toast(aucun ? 'RootShield : non requise (aucun symptôme)' : 'RootShield Plus WP inscrit');
   };
 }
 function formLutte(t) {
@@ -1381,7 +1381,7 @@ const normTxt = x => String(x || '').toLowerCase().normalize('NFD').replace(/[\u
 function texteAppli(t) {
   const a = lireAppli(t); if (!a) return '';
   if (a.rootshield) { const r = a.rootshield; return r.choix === 'Aucun symptôme' ? 'Non requise — aucun symptôme' + (r.faitPar ? ' · dépisté par ' + r.faitPar : '')
-    : ['RootShield WP ' + nombreFr(r.dose) + ' g / ' + nombreFr(r.volume) + ' L', r.zone, r.faitPar ? 'par ' + r.faitPar : ''].filter(Boolean).join(' · '); }
+    : ['RootShield Plus WP ' + nombreFr(r.dose) + ' g / ' + nombreFr(r.volume) + ' L', r.zone, r.faitPar ? 'par ' + r.faitPar : ''].filter(Boolean).join(' · '); }
   if (a.lutte) return [a.lutte.auxiliaire, (a.lutte.salles || []).join(', '), a.lutte.faitPar ? 'par ' + a.lutte.faitPar : ''].filter(Boolean).join(' · ');
   const prods = produitsAppli(a).map(p => p.produit + (p.quantite ? ' ' + nombreFr(p.quantite) + (p.unite ? ' ' + p.unite : '') : '')).join(' + ');
   return [prods, a.bouillie ? 'bouillie ' + nombreFr(a.bouillie) + ' L' : ''].filter(Boolean).join(' · ');
